@@ -1,0 +1,122 @@
+name: macOS beta release
+
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Verify the published beta and signing key without publishing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-beta-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      version: ${{ steps.plan.outputs.version }}
+      source_sha: ${{ steps.plan.outputs.source_sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+        run: |
+          if [[ "$VERIFY_ONLY" == true ]]; then
+            python3 .github/scripts/publish-beta.py plan --verify-only
+          else
+            python3 .github/scripts/publish-beta.py plan
+          fi
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.mode == 'build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: whizzkid1452/Ayotbi
+          ref: ${{ needs.plan.outputs.source_sha }}
+          persist-credentials: false
+      - run: |
+          cmake --preset headless-debug
+          cmake --build --preset headless-debug
+          ctest --preset headless-debug
+
+  package:
+    needs: [plan, test]
+    runs-on: macos-15
+    timeout-minutes: 55
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: whizzkid1452/Ayotbi
+          ref: ${{ needs.plan.outputs.source_sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build and check the beta DMG
+        working-directory: source
+        env:
+          SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          cmake --preset macos-release \
+            -DAYOTBI_COLLABORATION_ORIGIN=https://samat.studio \
+            -DAYOTBI_MAC_APPCAST_URL=https://raw.githubusercontent.com/whizzkid1452/ayotbi-downloads/main/macos/beta/appcast.xml \
+            -DAYOTBI_MAC_UPDATE_PUBLIC_KEY=SxyXC6hq8UFQ6e4lcDA4PjuLxZMau8VC2SUZPmFVzvQ=
+          cmake --build --preset macos-release
+          bash packaging/package-macos.sh build/macos-release .local/beta
+          (cd .local/beta && shasum -a 256 -c SHA256SUMS.txt)
+          .local/beta/install/Ayotbi.app/Contents/MacOS/Ayotbi --smoke-test
+      - name: Stage the verified DMG in a GitHub release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+        run: python3 .github/scripts/publish-beta.py stage "$RELEASE_VERSION" "$SOURCE_SHA" source/.local/beta
+
+  publish:
+    needs: [plan, package]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.mode == 'verify' || needs.plan.outputs.mode == 'resume' || needs.plan.outputs.mode == 'staged' ||
+      (needs.plan.outputs.mode == 'build' && needs.package.result == 'success'))
+    runs-on: macos-15
+    timeout-minutes: 15
+    environment: macos-beta
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Sign, verify, and publish the beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPARKLE_EDDSA_KEY: ${{ secrets.SPARKLE_EDDSA_KEY }}
+          RELEASE_MODE: ${{ needs.plan.outputs.mode }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+        run: python3 .github/scripts/publish-beta.py publish "$RELEASE_MODE" "$RELEASE_VERSION" "$SOURCE_SHA"
