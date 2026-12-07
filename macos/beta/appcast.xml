@@ -3,6 +3,15 @@
     <channel>
         <title>Ayotbi</title>
         <item>
+            <title>0.1.13</title>
+            <pubDate>Mon, 07 Dec 2026 05:28:46 +0000</pubDate>
+            <sparkle:version>0.1.13</sparkle:version>
+            <sparkle:shortVersionString>0.1.13</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/whizzkid1452/ayotbi-downloads/releases/download/v0.1.13/Ayotbi-0.1.13-macos-arm64.dmg" length="183927843" type="application/octet-stream" sparkle:edSignature="TtgHkxUVQtf+Ya2Yj/kAyQE4Qjbh0SAIP0i2YOu8u6Gtzw6740fQp8Gq5S7zaQqPUphSeOJr6TYWXl+S/cttCg==" />
+        </item>
+        <item>
             <title>0.1.12</title>
             <pubDate>Sat, 05 Dec 2026 17:25:18 +0000</pubDate>
             <sparkle:version>0.1.12</sparkle:version>
