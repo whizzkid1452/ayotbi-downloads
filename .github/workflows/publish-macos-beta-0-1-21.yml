@@ -1,0 +1,30 @@
+name: Publish macOS beta 0.1.21
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-beta-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 15
+    environment: macos-beta
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Sign and publish the staged 0.1.21 DMG
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPARKLE_EDDSA_KEY: ${{ secrets.SPARKLE_EDDSA_KEY }}
+          SOURCE_SHA: '3612e54a87d7456affc7e8ce128267569489fa21'
+        run: python3 .github/scripts/publish-beta.py publish staged 0.1.21 "$SOURCE_SHA"
