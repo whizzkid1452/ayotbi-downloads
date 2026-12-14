@@ -16,7 +16,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 
-SOURCE = "whizzkid1452/Ayotbi"
+SOURCE = "whizzkid1452/Ayotbi-v3"
 DESTINATION = "whizzkid1452/ayotbi-downloads"
 FEED_PATH = "macos/beta/appcast.xml"
 FEED_URL = f"https://raw.githubusercontent.com/{DESTINATION}/main/{FEED_PATH}"
@@ -71,16 +71,17 @@ def get_release(version):
     return None
 
 
-def plan(verify_only):
+def plan(verify_only, source_dir):
     _, _, _, current = get_feed()
     if verify_only:
         result = {"mode": "verify", "version": current, "source_sha": ""}
     else:
-        commit = github_json(f"repos/{SOURCE}/commits/main")["sha"]
+        require(source_dir is not None, "An Ayotbi source checkout is required")
+        commit = run(["git", "-C", source_dir, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         require(re.fullmatch(r"[0-9a-f]{40}", commit), "Invalid source commit")
-        source = github_json(f"repos/{SOURCE}/contents/CMakeLists.txt?ref={commit}")
+        source = (source_dir / "CMakeLists.txt").read_bytes()
         match = re.search(rb"^project\(Ayotbi VERSION ([0-9]+\.[0-9]+\.[0-9]+)\b",
-                          base64.b64decode(source["content"]), re.MULTILINE)
+                          source, re.MULTILINE)
         require(match is not None, "Could not identify the Ayotbi version")
         version = match.group(1).decode("ascii")
         result = {"mode": "skip", "version": version, "source_sha": commit}
@@ -263,6 +264,7 @@ def main():
     actions = cli.add_subparsers(dest="action", required=True)
     plans = actions.add_parser("plan")
     plans.add_argument("--verify-only", action="store_true")
+    plans.add_argument("--source-dir", type=Path)
     staging = actions.add_parser("stage")
     staging.add_argument("version")
     staging.add_argument("source_sha")
@@ -274,7 +276,7 @@ def main():
     arguments = cli.parse_args()
 
     if arguments.action == "plan":
-        plan(arguments.verify_only)
+        plan(arguments.verify_only, arguments.source_dir)
         return
 
     version_key(arguments.version)

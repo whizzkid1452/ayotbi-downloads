@@ -22,6 +22,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    environment: macos-beta
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       version: ${{ steps.plan.outputs.version }}
@@ -29,6 +30,15 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          persist-credentials: false
+      - name: Check out the release source
+        if: github.event_name != 'workflow_dispatch' || !inputs.verify_only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: whizzkid1452/Ayotbi-v3
+          ref: main
+          path: source
+          ssh-key: ${{ secrets.AYOTBI_V3_SOURCE_DEPLOY_KEY }}
           persist-credentials: false
       - id: plan
         env:
@@ -38,7 +48,7 @@ jobs:
           if [[ "$VERIFY_ONLY" == true ]]; then
             python3 .github/scripts/publish-beta.py plan --verify-only
           else
-            python3 .github/scripts/publish-beta.py plan
+            python3 .github/scripts/publish-beta.py plan --source-dir source
           fi
 
   test:
@@ -46,10 +56,12 @@ jobs:
     if: needs.plan.outputs.mode == 'build'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    environment: macos-beta
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          repository: whizzkid1452/Ayotbi
+          repository: whizzkid1452/Ayotbi-v3
+          ssh-key: ${{ secrets.AYOTBI_V3_SOURCE_DEPLOY_KEY }}
           ref: ${{ needs.plan.outputs.source_sha }}
           persist-credentials: false
       - run: |
@@ -61,6 +73,7 @@ jobs:
     needs: [plan, test]
     runs-on: macos-15
     timeout-minutes: 55
+    environment: macos-beta
     permissions:
       contents: write
     steps:
@@ -69,7 +82,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          repository: whizzkid1452/Ayotbi
+          repository: whizzkid1452/Ayotbi-v3
+          ssh-key: ${{ secrets.AYOTBI_V3_SOURCE_DEPLOY_KEY }}
           ref: ${{ needs.plan.outputs.source_sha }}
           path: source
           persist-credentials: false
