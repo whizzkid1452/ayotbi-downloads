@@ -134,7 +134,7 @@ def stage(version, source_sha, folder):
             f"Ayotbi {tag}은 Apple Silicon과 macOS 14 이상을 지원하는 베타입니다.\n\n"
             "Sparkle을 사용하는 기존 설치본은 업데이트를 받을 수 있습니다. 첫 설치에는 DMG를 사용하세요. "
             "Apple 공증 전 배포본입니다.\n\n"
-            f"[이 버전의 소스 코드](https://github.com/{SOURCE}/tree/{source_sha})\n\n{marker}"
+            f"{marker}"
         )
         run(["gh", "release", "create", tag, "--repo", DESTINATION, "--target", "main",
              "--draft", "--prerelease", "--title", f"Ayotbi {tag} macOS 베타", "--notes", notes])
