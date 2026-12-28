@@ -2,7 +2,7 @@ name: macOS beta release
 
 on:
   schedule:
-    # Run once after the nightly source sync window (02:17 KST).
+    # Read-only release plan once a day (02:17 KST); never stage or publish.
     - cron: '17 17 * * *'
   workflow_dispatch:
     inputs:
@@ -49,12 +49,15 @@ jobs:
           if [[ "$VERIFY_ONLY" == true ]]; then
             python3 .github/scripts/publish-beta.py plan --verify-only
           else
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              python3 .github/scripts/publish-beta.py check-window
+            fi
             python3 .github/scripts/publish-beta.py plan --source-dir source
           fi
 
   test:
     needs: plan
-    if: needs.plan.outputs.mode == 'build'
+    if: github.event_name == 'workflow_dispatch' && needs.plan.outputs.mode == 'build'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: macos-beta
@@ -72,6 +75,7 @@ jobs:
 
   package:
     needs: [plan, test]
+    if: github.event_name == 'workflow_dispatch' && needs.plan.outputs.mode == 'build'
     runs-on: macos-15
     timeout-minutes: 55
     environment: macos-beta
@@ -115,7 +119,7 @@ jobs:
   publish:
     needs: [plan, package]
     if: >-
-      !cancelled() && needs.plan.result == 'success' &&
+      github.event_name == 'workflow_dispatch' && !cancelled() && needs.plan.result == 'success' &&
       (needs.plan.outputs.mode == 'verify' || needs.plan.outputs.mode == 'resume' || needs.plan.outputs.mode == 'staged' ||
       (needs.plan.outputs.mode == 'build' && needs.package.result == 'success'))
     runs-on: macos-15

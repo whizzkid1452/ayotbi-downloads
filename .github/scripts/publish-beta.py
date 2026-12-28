@@ -2,7 +2,7 @@
 
 import argparse
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 import hashlib
 import json
@@ -25,6 +25,7 @@ SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 TOOL_SHA256 = "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27"
 TOOL_URL = "https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz"
 SOURCE_MARKER = re.compile(r"<!-- Ayotbi source: ([0-9a-f]{40}) -->")
+KST = timezone(timedelta(hours=9))
 
 
 def require(condition, message):
@@ -34,6 +35,22 @@ def require(condition, message):
 
 def run(args, **options):
     return subprocess.run(args, check=True, **options)
+
+
+def release_write_window_open(now=None):
+    local = (now or datetime.now(timezone.utc)).astimezone(KST)
+    # Leave five minutes before the 02:00 deadline for in-flight writes.
+    return local.hour >= 22 or local.hour == 0 or (local.hour == 1 and local.minute < 55)
+
+
+def require_release_write_window():
+    require(release_write_window_open(),
+            "Release writes are allowed only from 22:00 to 01:55 KST (exclusive end)")
+
+
+def run_release_write(args, **options):
+    require_release_write_window()
+    return run(args, timeout=300, **options)
 
 
 def github_json(*args):
@@ -109,6 +126,7 @@ def plan(verify_only, source_dir):
 
 
 def stage(version, source_sha, folder):
+    require_release_write_window()
     release = get_release(version)
     marker = f"<!-- Ayotbi source: {source_sha} -->"
     tag = f"v{version}"
@@ -126,7 +144,7 @@ def stage(version, source_sha, folder):
                          "--dir", directory, "--pattern", package.name])
                     existing_digest = digest(Path(directory) / package.name)
                     manifest.write_text(f"{existing_digest}  {package.name}\n", encoding="utf-8")
-                    run(["gh", "release", "upload", tag, "--repo", DESTINATION, manifest])
+                    run_release_write(["gh", "release", "upload", tag, "--repo", DESTINATION, manifest])
             return
         require(not names, "The draft contains an unexpected file without a DMG")
     else:
@@ -136,11 +154,11 @@ def stage(version, source_sha, folder):
             "Apple 공증 전 배포본입니다.\n\n"
             f"{marker}"
         )
-        run(["gh", "release", "create", tag, "--repo", DESTINATION, "--target", "main",
+        run_release_write(["gh", "release", "create", tag, "--repo", DESTINATION, "--target", "main",
              "--draft", "--prerelease", "--title", f"Ayotbi {tag} macOS 베타", "--notes", notes])
 
-    run(["gh", "release", "upload", tag, "--repo", DESTINATION, package])
-    run(["gh", "release", "upload", tag, "--repo", DESTINATION, manifest])
+    run_release_write(["gh", "release", "upload", tag, "--repo", DESTINATION, package])
+    run_release_write(["gh", "release", "upload", tag, "--repo", DESTINATION, manifest])
 
 
 def download(url, path):
@@ -211,6 +229,8 @@ def insert_update(channel, version, url, size, signature):
 
 
 def publish(mode, version, source_sha):
+    if mode != "verify":
+        require_release_write_window()
     key = os.environ.pop("SPARKLE_EDDSA_KEY", "")
     require(key.strip(), "The macOS beta environment is missing its Sparkle signing key")
     tag = f"v{version}"
@@ -245,7 +265,7 @@ def publish(mode, version, source_sha):
 
         require(version_key(version) > version_key(latest), "The feed is already at this version or newer")
         if release["isDraft"]:
-            run(["gh", "release", "edit", tag, "--repo", DESTINATION, "--draft=false", "--prerelease"])
+            run_release_write(["gh", "release", "edit", tag, "--repo", DESTINATION, "--draft=false", "--prerelease"])
         public_archive = folder / f"public-{archive_name}"
         download(download_url, public_archive)
         require(digest(public_archive) == manifest[0], "Public download does not match the tested DMG")
@@ -255,13 +275,14 @@ def publish(mode, version, source_sha):
         payload = json.dumps({"message": f"chore(release): 어엿비 {version} 자동 업데이트 게시",
                               "branch": "main", "sha": feed_sha,
                               "content": base64.b64encode(ET.tostring(feed.getroot(), encoding="utf-8", xml_declaration=True)).decode()})
-        run(["gh", "api", "--method", "PUT", f"repos/{DESTINATION}/contents/{FEED_PATH}",
+        run_release_write(["gh", "api", "--method", "PUT", f"repos/{DESTINATION}/contents/{FEED_PATH}",
              "--input", "-", "--jq", ".commit.html_url"], input=payload, text=True)
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     actions = cli.add_subparsers(dest="action", required=True)
+    actions.add_parser("check-window")
     plans = actions.add_parser("plan")
     plans.add_argument("--verify-only", action="store_true")
     plans.add_argument("--source-dir", type=Path)
@@ -274,6 +295,10 @@ def main():
     publisher.add_argument("version")
     publisher.add_argument("source_sha")
     arguments = cli.parse_args()
+
+    if arguments.action == "check-window":
+        require_release_write_window()
+        return
 
     if arguments.action == "plan":
         plan(arguments.verify_only, arguments.source_dir)
@@ -289,5 +314,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (KeyError, OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         sys.exit(str(error))
